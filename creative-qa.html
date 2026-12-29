@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Magic Workx creative edition QA</title>
+<style>
+body{margin:16px;font:16px/1.45 system-ui;background:#f2f2f5;color:#15151a} h1{font-size:24px} button,select{font:inherit;padding:8px 12px;margin:4px} #status{font-weight:700} pre{white-space:pre-wrap;max-width:100%;font-size:13px} iframe{display:block;border:1px solid #444;background:#111;box-sizing:content-box;position:absolute;top:0;left:-10000px;visibility:hidden} iframe.visual{position:relative;left:0;visibility:visible} #frame-wrap{max-width:100%;overflow:auto}
+</style>
+</head>
+<body>
+<h1>Magic Workx creative edition QA</h1>
+<p>One real website loaded into a single adjustable browser frame. Tests do not send WhatsApp messages.</p>
+<button id="run">Run responsive test matrix</button><button id="motion-run">Run motion checks</button>
+<label for="size">Preview viewport</label><select id="size"><option>320x568</option><option selected>390x844</option><option>540x720</option><option>768x1024</option><option>844x390</option><option>1024x768</option><option>1440x900</option></select>
+<button id="show">Show visual preview</button><p id="status" role="status">Loading the project…</p><pre id="result"></pre><pre id="motion-result" aria-live="polite"></pre>
+<div id="frame-wrap"><iframe id="site" title="Same Magic Workx site" src="../index.html" width="390" height="844" aria-hidden="true"></iframe></div>
+<script>
+'use strict';
+const frame=document.getElementById('site'),status=document.getElementById('status'),output=document.getElementById('result'),run=document.getElementById('run');
+const sizes=[[320,568],[360,800],[375,667],[390,844],[430,932],[540,720],[560,720],[561,800],[640,800],[641,800],[768,1024],[820,1180],[844,390],[900,600],[901,600],[950,768],[951,768],[1024,768],[1280,720],[1440,900],[1920,1080],[568,320]];
+let ready=frame.contentDocument?.readyState==='complete'&&frame.contentDocument?.querySelector('#enquiry');
+frame.addEventListener('load',()=>{ready=true;status.textContent='Ready. Select Run responsive test matrix.'});
+if(ready)status.textContent='Ready. Select Run responsive test matrix.';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const setSize=(w,h)=>{frame.width=w;frame.height=h};
+const visible=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&e.ownerDocument.defaultView.getComputedStyle(e).visibility!=='hidden'};
+const selectors='.site-header .brand,.menu-toggle,.header-cta,.hero-copy,.hero-visual,.hero h1,.section-heading,.service-card,.project,.project-preview,.project-copy,.about-visual,.about-copy,.process-grid li,.contact-copy,.enquiry,.enquiry input,.enquiry textarea,.enquiry select,.footer-main,.footer-bottom,.filters button,.service-cta,.message-preview,.preview-actions .button';
+function overflow(doc){return Math.max(0,doc.documentElement.scrollWidth-doc.documentElement.clientWidth)}
+function outOfBounds(doc){const W=doc.documentElement.clientWidth;return [...doc.querySelectorAll(selectors)].filter(visible).filter(e=>{const r=e.getBoundingClientRect();return r.left < -1 || r.right > W+1}).map(e=>e.id||e.className||e.tagName)}
+function checkControls(doc){return [...doc.querySelectorAll('.button,.service-cta,.filters button,.menu-toggle,.dialog-close,.strip-inner a,.footer-main nav a,.project-copy .text-link')].filter(visible).filter(e=>e.getBoundingClientRect().height<43.8).map(e=>e.textContent.trim()||e.className)}
+const rows=[];
+run.addEventListener('click',async()=>{
+  if(!ready)return;run.disabled=true;frame.classList.remove('visual');frame.setAttribute('aria-hidden','true'); rows.length=0;output.textContent='';
+  const doc=frame.contentDocument,win=frame.contentWindow,q=sel=>doc.querySelector(sel),qa=sel=>[...doc.querySelectorAll(sel)];
+  const allErrors=[];const onerror=e=>allErrors.push(e.message||String(e.reason||'Resource error'));
+  win.addEventListener('error',onerror);win.addEventListener('unhandledrejection',onerror);
+  try{
+  for(const [width,height] of sizes){
+    const failures=[];let checks=0;const check=(test,label,extra='')=>{checks++;if(!test)failures.push(label+(extra?' ('+extra+')':''))};
+    status.textContent='Checking '+width+' × '+height+'…';
+    setSize(width,height);await sleep(60);
+    q('[data-filter="all"]').click();q('#enquiry').reset();q('#name').dispatchEvent(new win.Event('input',{bubbles:true}));
+    qa('.service-card details').forEach(d=>d.open=false);win.scrollTo({top:0,behavior:'instant'});await sleep(25);
+    check(win.innerWidth===width&&win.innerHeight===height,'real viewport',win.innerWidth+'x'+win.innerHeight);
+    check(overflow(doc)===0,'base horizontal overflow',String(overflow(doc)));
+    check(outOfBounds(doc).length===0,'element clipping',outOfBounds(doc).join(', '));
+    check(q('h1').innerText.replace(/\s+/g,' ')==='We Make Ideas Happen.'&&qa('.service-card').length===6&&qa('.project').length===3,'same content');
+    check(checkControls(doc).length===0,'touch target heights',checkControls(doc).join(', '));
+    check(visible(q('.menu-toggle'))===(width<=900),'nav breakpoint');
+    const art=q('.hero-image-frame img');
+    // Resizing can change the responsive source; verify the decoded candidate, not a mid-load state.
+    try { await art.decode(); } catch (_) { /* the assertion below detects a real load failure */ }
+    check(art.complete&&art.naturalWidth>0&&art.currentSrc.includes('hero-sculpture'),'responsive hero asset');
+    check(q('.hero h1 .hero-word')&&q('.hero h1 .hero-accent'),'headline reveal markup');
+    const step=q('.process-grid .step-number').getBoundingClientRect(),title=q('.process-grid h3').getBoundingClientRect();
+    check(width>560 ? title.top>=step.bottom-1 : title.left>=step.right-1,'process step and label separated');
+    const serviceCols=win.getComputedStyle(q('.service-grid')).gridTemplateColumns.split(' ').length;
+    check(serviceCols===(width<=560?1:width<=900?2:3),'service columns',String(serviceCols));
+    const formCols=win.getComputedStyle(q('.form-row')).gridTemplateColumns.split(' ').length;
+    check(formCols===(width<=640?1:2),'form columns',String(formCols));
+    if(width<=900){
+      q('.menu-toggle').click();await sleep(25);
+      check(q('.menu-toggle').getAttribute('aria-expanded')==='true'&&visible(q('#site-menu')),'mobile menu open');
+      const nr=q('#site-menu').getBoundingClientRect();
+      check(nr.bottom<=height+1&&nr.left>=-1&&nr.right<=doc.documentElement.clientWidth+1,'menu fits viewport',JSON.stringify({bottom:nr.bottom,height}));
+      check(q('#site-menu').scrollHeight<=q('#site-menu').clientHeight+1||win.getComputedStyle(q('#site-menu')).overflowY==='auto','short menu scrollable');
+      doc.dispatchEvent(new win.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(q('.menu-toggle').getAttribute('aria-expanded')==='false','menu escape close');
+    }
+    const services=qa('.service-card');for(const card of (width===320||width===768||width===1440?services:[services[0]])){
+      const detail=card.querySelector('details');detail.querySelector('summary').click();
+      check(detail.open&&overflow(doc)===0&&outOfBounds(doc).length===0,'expanded service details',card.id);
+      detail.querySelector('summary').click();
+      const cta=card.querySelector('[data-service]');cta.click();
+      check(q('#service').value===cta.dataset.service&&!q('#service-context').hidden,'service CTA selection',card.id);
+    }
+    for(const filter of (width===320||width===768||width===1440?qa('.filters button'):[q('[data-filter="web"]')])){
+      filter.click();await sleep(15);
+      check(qa('.project:not([hidden])').length===(filter.dataset.filter==='all'?3:1)&&overflow(doc)===0&&outOfBounds(doc).length===0,'portfolio filter',filter.dataset.filter);
+    }
+    q('[data-filter="all"]').click();
+    const projects=qa('.project');for(const project of (width===320||width===768||width===1440?projects:[projects[0]])){
+      project.querySelector('.concept-open').click();await sleep(20);
+      const dialog=q('#concept-dialog'),r=dialog.getBoundingClientRect();
+      check(dialog.open&&r.width>0&&r.left>=-1&&r.right<=win.innerWidth+1&&r.top>=-1&&r.bottom<=win.innerHeight+1&&dialog.scrollWidth<=dialog.clientWidth+1,'dialog fits viewport',project.dataset.category+' '+JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height}));
+      check(q('#concept-brief').textContent.length>20&&q('#concept-deliverables').textContent.length>20,'concept content',project.dataset.category);
+      dialog.scrollTop=dialog.scrollHeight;await sleep(15);
+      const close=q('.dialog-close').getBoundingClientRect();
+      check(close.top>=r.top-1&&close.bottom<=r.bottom+1,'modal close remains reachable',project.dataset.category);
+      q('.dialog-close').click();await sleep(20);
+      check(!dialog.open&&doc.activeElement===project.querySelector('.concept-open'),'dialog close restores focus',project.dataset.category);
+    }
+    const name=q('#name'),business=q('#business'),message=q('#message'),prepare=q('#prepare-enquiry'),form=q('#enquiry'),preview=q('#message-preview');
+    q('.service-card [data-service]').click();
+    prepare.click();check(preview.hidden&&!form.checkValidity(),'required field validation');
+    name.value='Responsive QA';name.dispatchEvent(new win.Event('input',{bubbles:true}));business.value='';business.dispatchEvent(new win.Event('input',{bubbles:true}));message.value='Test & design? Café ✨ '+('LongUnbrokenWord'.repeat(18));message.dispatchEvent(new win.Event('input',{bubbles:true}));prepare.click();await sleep(20);
+    check(!preview.hidden&&overflow(doc)===0&&outOfBounds(doc).length===0,'enquiry preview fits',outOfBounds(doc).join(', '));
+    const url=new URL(q('#whatsapp-link').href);
+    check(url.hostname==='wa.me'&&url.pathname==='/917093432005'&&url.searchParams.get('text')===q('#preview-text').textContent&&!q('#preview-text').textContent.includes('Business:'),'WhatsApp review URL');
+    q('#edit-details').click();check(preview.hidden&&message.value.includes('Café')&&doc.activeElement===message,'Edit preserves input');
+    check(allErrors.length===0,'runtime errors',allErrors.join('; '));
+    const pending=qa('.motion-pending');
+    check(pending.every(e=>Number(win.getComputedStyle(e).opacity)>0),'pending content stays visible');
+    rows.push({width,height,checks,failures});
+    output.textContent=rows.map(r=>r.width+' × '+r.height+' — '+(r.failures.length?'FAIL: '+r.failures.join('; '):'PASS')+' ('+(r.checks-r.failures.length)+'/'+r.checks+')').join('\n');
+  }
+  const checks=rows.reduce((a,r)=>a+r.checks,0),failed=rows.reduce((a,r)=>a+r.failures.length,0);
+  status.textContent='COMPLETE: '+rows.length+' viewports; '+(checks-failed)+'/'+checks+' assertions passed; '+failed+' failures.';
+  }catch(e){status.textContent='TEST ERROR: '+e.message;output.textContent+='\n'+e.stack}
+  finally{run.disabled=false;win.removeEventListener('error',onerror);win.removeEventListener('unhandledrejection',onerror)}
+});
+document.getElementById('show').addEventListener('click',()=>{const [w,h]=document.getElementById('size').value.split('x').map(Number);setSize(w,h);frame.classList.add('visual');frame.removeAttribute('aria-hidden');const win=frame.contentWindow;win.scrollTo({top:0,behavior:'instant'});});
+
+document.getElementById('motion-run').addEventListener('click',async()=>{
+ const btn=document.getElementById('motion-run'),out=document.getElementById('motion-result');
+ btn.disabled=true;out.textContent='Sampling visible animation frames…';
+ try{
+  setSize(1024,750);frame.classList.add('visual');frame.removeAttribute('aria-hidden');
+  frame.scrollIntoView({block:'start',behavior:'instant'});
+  await new Promise(resolve=>{frame.addEventListener('load',resolve,{once:true});frame.src='../index.html?motionqa='+Date.now()});
+  const doc=frame.contentDocument,win=frame.contentWindow,q=s=>doc.querySelector(s),results=[];
+  const check=(condition,label)=>results.push({label,passed:!!condition});
+  const reduced=win.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  check(reduced?!doc.documentElement.classList.contains('motion-ready'):doc.documentElement.classList.contains('motion-ready'),'Preference-aware motion initialization');
+  check(reduced||win.getComputedStyle(q('.hero-word')).animationName==='word-rise','Animated headline');
+  check(reduced||win.getComputedStyle(q('.hero'),'::before').animationName==='aura-drift','Finite gradient effect');
+  check(reduced||win.getComputedStyle(q('.hero'),'::before').animationIterationCount==='1','No infinite hero loop');
+  const intervals=[];
+  await new Promise(resolve=>{
+   let prev=null,frames=0,done=false;
+   const timer=setTimeout(()=>{if(!done){done=true;resolve()}},3500);
+   function tick(t){if(done)return;if(prev!==null)intervals.push(t-prev);prev=t;if(++frames>=60){done=true;clearTimeout(timer);resolve();return;}win.requestAnimationFrame(tick)}
+   win.requestAnimationFrame(tick);
+  });
+  const med=intervals.length?[...intervals].sort((a,b)=>a-b)[Math.floor(intervals.length/2)]:null;
+  const frameAvg=intervals.length?intervals.reduce((a,b)=>a+b,0)/intervals.length:null;
+  check(intervals.length>=20,'Animation frame sampling completed');
+  const art=q('.hero-image-frame');
+  if(!reduced&&win.matchMedia('(hover: hover) and (pointer: fine)').matches){
+   const a=art.getBoundingClientRect();
+   art.dispatchEvent(new win.PointerEvent('pointermove',{pointerType:'mouse',clientX:a.left+a.width*.8,clientY:a.top+a.height*.7,bubbles:true}));
+   await sleep(100);
+   check(art.style.getPropertyValue('--image-x')!=='','Pointer parallax transforms');
+   art.dispatchEvent(new win.PointerEvent('pointerleave',{pointerType:'mouse'}));check(!art.style.getPropertyValue('--image-x'),'Pointer return resets transform');
+  }
+  q('[data-filter="web"]').click();await sleep(120);
+  check([...doc.querySelectorAll('.project:not([hidden])')].length===1,'Animated portfolio filter preserves results');
+  q('[data-filter="all"]').click();
+  win.scrollTo({top:q('#process').offsetTop-70,behavior:'instant'});await sleep(350);
+  check(reduced||q('.process-grid').classList.contains('timeline-visible'),'Timeline activates on scroll');
+  check([...doc.querySelectorAll('.motion-pending')].every(e=>Number(win.getComputedStyle(e).opacity)>0),'No concealed pending content');
+  const count=results.filter(r=>r.passed).length;
+  out.textContent=results.map(r=>(r.passed?'PASS ':'FAIL ')+r.label).join('\n')+'\nMOTION TOTAL: '+count+'/'+results.length+'; sample '+intervals.length+' frames; median '+(med===null?'unavailable':med.toFixed(1)+' ms')+'; mean '+(frameAvg===null?'unavailable':frameAvg.toFixed(1)+' ms')+'; reduced-motion preference: '+reduced+'.';
+ }catch(e){out.textContent='MOTION ERROR: '+e.message}finally{btn.disabled=false;}
+});
+</script>
+</body></html>
